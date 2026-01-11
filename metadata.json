@@ -1,0 +1,7 @@
+{
+  "name": "Gestor Elétrico Notion",
+  "description": "Aplicativo de gestão de serviços elétricos com estética Notion, focado em dispositivos móveis (Web/PWA). Inclui perfis de Admin e Eletricista, check-lists e upload de fotos.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
