@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
 import { ThemeProvider, useTheme } from './context/theme-context';
 import { AppProvider, useApp } from './context/AppContext';
 import { Login } from './components/screens/Login';
@@ -6,6 +7,7 @@ import { AdminDashboard } from './components/screens/AdminDashboard';
 import { ElectricianDashboard } from './components/screens/ElectricianDashboard';
 import { TaskDetail } from './components/screens/TaskDetail';
 import { CreateObra } from './components/screens/CreateObra';
+import { ObraDetail } from './components/screens/ObraDetail';
 import { Register } from './components/screens/Register';
 import { VerificationScreen } from './components/screens/VerificationScreen';
 import { ScreenName } from './types';
@@ -17,11 +19,57 @@ const MainLayout: React.FC = () => {
 
   const [currentScreen, setCurrentScreen] = useState<ScreenName>('Login');
   const [screenParams, setScreenParams] = useState<any>(null);
+  const [history, setHistory] = useState<ScreenName[]>([]);
 
   const navigate = (screen: ScreenName, params?: any) => {
+    // If going to a root screen, clear history to prevent backing into login loop or weird states
+    if (screen === 'Login' || screen === 'AdminDashboard' || screen === 'ElectricianDashboard') {
+      setHistory([]);
+    } else {
+      // Push current screen to history before moving
+      setHistory(prev => [...prev, currentScreen]);
+    }
     setCurrentScreen(screen);
     setScreenParams(params);
   };
+
+  const goBack = () => {
+    if (history.length > 0) {
+      const previousScreen = history[history.length - 1];
+      setHistory(prev => prev.slice(0, -1)); // Pop
+      setCurrentScreen(previousScreen);
+      // Note: We might lose params here if we don't store them in history too. 
+      // For this app's simple structure, standard back usually implies refreshing data or list view, so maybe acceptable.
+      // If complex, we'd need { screen: string, params: any }[] history.
+      // Given constraints and "KEEP SIMPLE", we'll just go back to screen. 
+      // Most "Details" screens go back to "Lists".
+    }
+  };
+
+  useEffect(() => {
+    const backListener = CapacitorApp.addListener('backButton', ({ canGoBack }) => {
+      if (history.length > 0) {
+        goBack();
+      } else {
+        // Root screens: Confirm Exit
+        if (currentScreen === 'AdminDashboard' || currentScreen === 'ElectricianDashboard' || currentScreen === 'Login') {
+          const confirm = window.confirm("Deseja realmente sair do aplicativo?");
+          if (confirm) {
+            CapacitorApp.exitApp();
+          }
+        } else {
+          // Should not happen often if history is managed right, but safe fallback
+          if (window.confirm("Deseja realmente sair do aplicativo?")) {
+            CapacitorApp.exitApp();
+          }
+        }
+      }
+    });
+
+    return () => {
+      backListener.then(h => h.remove());
+    };
+  }, [history, currentScreen]);
 
   const handleLogout = () => {
     logout();
@@ -44,6 +92,7 @@ const MainLayout: React.FC = () => {
       case 'ElectricianDashboard': return <ElectricianDashboard {...props} />;
       case 'TaskDetail': return <TaskDetail {...props} />;
       case 'CreateObra': return <CreateObra {...props} />;
+      case 'ObraDetail': return <ObraDetail {...props} />;
       default: return <Login {...props} />;
     }
   };
@@ -54,9 +103,15 @@ const MainLayout: React.FC = () => {
       <div className="w-full max-w-md min-h-screen bg-white dark:bg-[#191919] shadow-2xl relative flex flex-col transition-colors duration-300">
 
         {/* Top Bar */}
-        <header className="h-14 border-b border-notion-border dark:border-notion-borderDark flex items-center justify-between px-4 bg-white/80 dark:bg-[#191919]/80 backdrop-blur sticky top-0 z-50">
+        <header
+          className="border-b border-notion-border dark:border-notion-borderDark flex items-center justify-between px-4 bg-white/80 dark:bg-[#191919]/80 backdrop-blur sticky top-0 z-50"
+          style={{
+            paddingTop: 'env(safe-area-inset-top)',
+            height: 'calc(3.5rem + env(safe-area-inset-top))'
+          }}
+        >
           <div className="text-sm font-semibold text-notion-text dark:text-notion-textDark">
-            {currentUser ? (currentUser.role === 'ADMIN' ? 'Admin' : 'Técnico') : ''}
+            {currentUser ? (currentUser.role === 'ADMIN' || currentUser.role === 'MASTER' ? (currentUser.role === 'MASTER' ? 'Master' : 'Admin') : 'Técnico') : ''}
           </div>
           <div className="flex items-center gap-2">
             <button

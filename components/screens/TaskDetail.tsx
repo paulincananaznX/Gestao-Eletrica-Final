@@ -1,13 +1,22 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { NavigationProps, TaskStatus, UserRole } from '../../types';
-import { ChevronLeft, Camera, CheckCircle2, User, Clock, AlertCircle, XCircle, Briefcase, Calendar, MessageSquare } from 'lucide-react';
+import { ChevronLeft, Camera, CheckCircle2, User, Clock, AlertCircle, XCircle, Briefcase, Calendar, MessageSquare, Trash2, Plus } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { Lightbox } from '../ui/Lightbox';
 import { compressImage } from '../../utils/imageHelper';
+import { onSnapshot, collection, query, orderBy, deleteDoc, doc } from 'firebase/firestore'; // Direct imports for subcollection
+import { db } from '../../lib/firebase';
+
+interface PhotoDoc {
+  id: string;
+  stepId: string;
+  url: string;
+}
 
 export const TaskDetail: React.FC<NavigationProps> = ({ navigate, params }) => {
-  const { tasks, currentUser, updateTaskStep, updateTaskStepPhoto, updateTaskFeedback, approveTask, rejectTask, finalizeTask, obras } = useApp();
+  const { tasks, currentUser, updateTaskStep, addTaskStepPhoto, removeTaskStepPhoto, updateTaskFeedback, approveTask, rejectTask, finalizeTask, obras, deleteTask } = useApp();
 
   const taskId = params?.taskId;
   const task = tasks.find(t => t.id === taskId);
@@ -16,6 +25,26 @@ export const TaskDetail: React.FC<NavigationProps> = ({ navigate, params }) => {
   const [feedback, setFeedback] = useState(task?.feedback || '');
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+
+  // Photos State (Subcollection)
+  const [photosByStep, setPhotosByStep] = useState<{ [key: string]: PhotoDoc[] }>({});
+
+  // Subscribe to Photos
+  useEffect(() => {
+    if (!taskId) return;
+    const q = query(collection(db, 'tasks', taskId, 'photos'), orderBy('createdAt', 'asc'));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const newPhotos: { [key: string]: PhotoDoc[] } = {};
+      snapshot.forEach((doc) => {
+        const data = doc.data();
+        const p: PhotoDoc = { id: doc.id, stepId: data.stepId, url: data.url };
+        if (!newPhotos[p.stepId]) newPhotos[p.stepId] = [];
+        newPhotos[p.stepId].push(p);
+      });
+      setPhotosByStep(newPhotos);
+    });
+    return () => unsubscribe();
+  }, [taskId]);
 
   // Custom Modal State
   const [modalConfig, setModalConfig] = useState<{
@@ -27,33 +56,45 @@ export const TaskDetail: React.FC<NavigationProps> = ({ navigate, params }) => {
     secondaryAction?: { label: string; onClick: () => void };
   }>({ isOpen: false, title: '', description: '' });
 
-  const fileInputRefs = useRef<{ [key: string]: HTMLInputElement | null }>({});
+  // Lightbox State
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+
+
 
   if (!task) return <div>Tarefa não encontrada</div>;
 
-  const isAdmin = currentUser?.role === UserRole.ADMIN;
+  const isAdmin = currentUser?.role === UserRole.ADMIN || currentUser?.role === UserRole.MASTER;
   const isAssignee = currentUser?.id === task.assigneeId;
   const isReadOnly = task.status === TaskStatus.COMPLETED || (!isAdmin && task.status === TaskStatus.WAITING_APPROVAL);
 
+  // Edit permission: Admin/Master Always (unless readonly conceptually? No, admin can usually edit. But sticking to flow).
+  // Tech can edit if assigned and not waiting/completed.
   const canEdit = !isReadOnly && (isAdmin || isAssignee || task.status === TaskStatus.REJECTED);
 
+  // Deletion Permission for TASK
+  const canDeleteTask = currentUser?.role === UserRole.MASTER || (currentUser?.role === UserRole.ADMIN && task.creatorId === currentUser.id);
+
   const handleToggleStep = (stepId: string) => {
-    // Modified: Allow toggling freely. No validation here.
     if (canEdit) {
       updateTaskStep(task.id, stepId, !task.steps.find(s => s.id === stepId)?.completed);
     }
   };
 
   const handleFinalizeTask = () => {
-    // Validation Logic: Check if ALL steps have photos
-    const allStepsHavePhotos = task.steps.every(s => s.photoUrl);
+    // Validation: At least one photo per step
+    const allStepsHavePhotos = task.steps.every(s => {
+      const stepPhotos = photosByStep[s.id] || [];
+      const legacyPhotos = s.photoUrls || (s.photoUrl ? [s.photoUrl] : []);
+      return stepPhotos.length > 0 || legacyPhotos.length > 0;
+    });
 
     if (!allStepsHavePhotos) {
       setModalConfig({
         isOpen: true,
         type: 'alert',
         title: 'Impossível Finalizar',
-        description: 'Não é possível finalizar a tarefa. Você precisa adicionar fotos em todas as etapas antes de concluir.',
+        description: 'Não é possível finalizar a tarefa. Você precisa adicionar pelo menos uma foto em todas as etapas antes de concluir.',
         primaryAction: { label: 'Entendi', onClick: () => setModalConfig({ ...modalConfig, isOpen: false }) }
       });
       return;
@@ -69,6 +110,27 @@ export const TaskDetail: React.FC<NavigationProps> = ({ navigate, params }) => {
           finalizeTask(task.id);
           setModalConfig({ ...modalConfig, isOpen: false });
           navigate(isAdmin ? 'AdminDashboard' : 'ElectricianDashboard');
+        }
+      },
+      secondaryAction: {
+        label: 'Cancelar',
+        onClick: () => setModalConfig({ ...modalConfig, isOpen: false })
+      }
+    });
+  };
+
+  const handleDeleteTask = () => {
+    setModalConfig({
+      isOpen: true,
+      title: 'Excluir Tarefa',
+      description: 'Tem certeza que deseja excluir esta tarefa permanentemente?',
+      primaryAction: {
+        label: 'Excluir',
+        variant: 'danger',
+        onClick: async () => {
+          await deleteTask(task.id);
+          setModalConfig({ ...modalConfig, isOpen: false });
+          navigate('AdminDashboard');
         }
       },
       secondaryAction: {
@@ -104,7 +166,6 @@ export const TaskDetail: React.FC<NavigationProps> = ({ navigate, params }) => {
 
   const confirmReject = () => {
     if (!rejectReason.trim()) {
-      // Use custom modal for this too instead of alert
       setModalConfig({
         isOpen: true,
         type: 'alert',
@@ -121,33 +182,67 @@ export const TaskDetail: React.FC<NavigationProps> = ({ navigate, params }) => {
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, stepId: string) => {
     if (e.target.files && e.target.files[0]) {
+      const file = e.target.files[0];
+      // Reset input value to allow selecting the same file again if needed
+      e.target.value = '';
+
       try {
-        const compressed = await compressImage(e.target.files[0]);
-        updateTaskStepPhoto(task.id, stepId, compressed);
-      } catch (err) {
+        const compressed = await compressImage(file);
+        await addTaskStepPhoto(task.id, stepId, compressed);
+      } catch (err: any) {
         console.error("Error uploading photo", err);
         setModalConfig({
           isOpen: true,
           type: 'alert',
-          title: 'Erro',
-          description: 'Erro ao processar imagem. Tente novamente.',
+          title: 'Erro no Upload',
+          description: `Não foi possível enviar a foto: ${err.message || 'Erro desconhecido'}. Tente novamente.`,
           primaryAction: { label: 'OK', onClick: () => setModalConfig({ ...modalConfig, isOpen: false }) }
         });
       }
     }
   };
 
-  const triggerFileInput = (stepId: string) => {
-    if (fileInputRefs.current[stepId]) {
-      fileInputRefs.current[stepId]?.click();
-    }
+  const handleDeletePhoto = (stepId: string, photoIdOrUrl: string) => {
+    if (!canEdit) return;
+
+    setModalConfig({
+      isOpen: true,
+      title: 'Excluir Foto',
+      description: 'Tem certeza que deseja remover esta foto?',
+      primaryAction: {
+        label: 'Excluir',
+        variant: 'danger',
+        onClick: () => {
+          removeTaskStepPhoto(task.id, stepId, photoIdOrUrl);
+          setModalConfig({ ...modalConfig, isOpen: false });
+        }
+      },
+      secondaryAction: {
+        label: 'Cancelar',
+        onClick: () => setModalConfig({ ...modalConfig, isOpen: false })
+      }
+    });
   };
+
+
 
   return (
     <div className="relative pb-20">
-      <div className="flex items-center gap-2 mb-4 cursor-pointer text-gray-500" onClick={() => navigate(isAdmin ? 'AdminDashboard' : 'ElectricianDashboard')}>
-        <ChevronLeft size={20} />
-        <span className="text-sm">Voltar</span>
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2 cursor-pointer text-gray-500" onClick={() => navigate(isAdmin ? 'AdminDashboard' : 'ElectricianDashboard')}>
+          <ChevronLeft size={20} />
+          <span className="text-sm">Voltar</span>
+        </div>
+
+        {canDeleteTask && (
+          <button
+            onClick={handleDeleteTask}
+            className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 p-2 rounded-full transition-colors"
+            title="Excluir Tarefa"
+          >
+            <Trash2 size={18} />
+          </button>
+        )}
       </div>
 
       {/* Rejection Alert */}
@@ -218,57 +313,92 @@ export const TaskDetail: React.FC<NavigationProps> = ({ navigate, params }) => {
         <h3 className="font-bold text-notion-text dark:text-notion-textDark text-sm uppercase tracking-wide border-b border-gray-100 dark:border-gray-800 pb-2">
           Checklist de Execução
         </h3>
-        {task.steps.map(step => (
-          <div key={step.id} className="bg-white dark:bg-notion-cardDark border border-notion-border dark:border-notion-borderDark rounded-md p-3">
-            <div className="flex items-start gap-3 mb-3">
-              <div
-                onClick={() => handleToggleStep(step.id)}
-                className={`mt-0.5 w-5 h-5 rounded border flex items-center justify-center flex-shrink-0 cursor-pointer transition-colors
-                   ${step.completed
-                    ? 'bg-blue-500 border-blue-500 text-white'
-                    : 'border-gray-300 dark:border-gray-600 hover:border-blue-400'}`}
-              >
-                {step.completed && <CheckCircle2 size={14} />}
-              </div>
-              <span className={`text-sm ${step.completed ? 'text-gray-400 line-through' : 'text-notion-text dark:text-notion-textDark'}`}>
-                {step.label}
-              </span>
-            </div>
+        {task.steps.map(step => {
+          // Merge legacy photos and subcollection photos
+          const subcollectionPhotos = photosByStep[step.id] || [];
+          const legacyPhotos = (step.photoUrls && step.photoUrls.length > 0) ? step.photoUrls : (step.photoUrl ? [step.photoUrl] : []);
 
-            {/* Photo Upload - Restored UI */}
-            <div className="pl-8">
-              {step.photoUrl ? (
-                <div className="relative group w-20 h-20">
-                  <img src={step.photoUrl} alt="Evidência" className="w-full h-full object-cover rounded-md border border-gray-200 dark:border-gray-700" />
-                  {canEdit && (
+          // Legacy strings mapped to PhotoDoc shape for uniform rendering (id = url for legacy)
+          const allPhotos: PhotoDoc[] = [
+            ...legacyPhotos.map(url => ({ id: url, stepId: step.id, url })),
+            ...subcollectionPhotos
+          ];
+
+          // Deduplicate by URL just in case migration overlaps
+          const uniquePhotos = Array.from(new Map(allPhotos.map(p => [p.url, p])).values());
+
+          return (
+            <div key={step.id} className="bg-white dark:bg-notion-cardDark border border-notion-border dark:border-notion-borderDark rounded-md p-3">
+              <div className="flex items-start gap-3 mb-3">
+                <div
+                  onClick={() => handleToggleStep(step.id)}
+                  className={`mt-0.5 w-5 h-5 rounded border flex items-center justify-center flex-shrink-0 cursor-pointer transition-colors
+                       ${step.completed
+                      ? 'bg-blue-500 border-blue-500 text-white'
+                      : 'border-gray-300 dark:border-gray-600 hover:border-blue-400'}`}
+                >
+                  {step.completed && <CheckCircle2 size={14} />}
+                </div>
+                <span className={`text-sm ${step.completed ? 'text-gray-400 line-through' : 'text-notion-text dark:text-notion-textDark'}`}>
+                  {step.label}
+                </span>
+              </div>
+
+              {/* Photo Gallery - Fluid Layout */}
+              <div className="pl-8">
+                <div className="flex flex-wrap gap-2">
+                  {uniquePhotos.map((photo, idx) => (
+                    <div key={idx} className="relative group w-20 h-20">
+                      <img
+                        src={photo.url}
+                        alt={`Evidência ${idx}`}
+                        className="w-full h-full object-cover rounded-md border border-gray-200 dark:border-gray-700 cursor-zoom-in"
+                        onClick={() => {
+                          setSelectedImage(photo.url);
+                          setLightboxOpen(true);
+                        }}
+                      />
+                      {canEdit && (
+                        <div
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeletePhoto(step.id, photo.id); // Pass doc ID or URL
+                          }}
+                          className="absolute -top-1 -right-1 bg-red-500 text-white w-5 h-5 flex items-center justify-center rounded-full shadow-md z-10 hover:bg-red-600 transition-colors cursor-pointer"
+                        >
+                          <XCircle size={12} />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+
+                  {/* Add Button - Smaller + icon - 5 Image Limit per step */}
+                  {canEdit && uniquePhotos.length < 5 && (
                     <div
-                      onClick={() => triggerFileInput(step.id)}
-                      className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center rounded-md transition-opacity cursor-pointer"
+                      onClick={() => {
+                        const input = document.getElementById(`file-upload-${step.id}`);
+                        if (input) input.click();
+                      }}
+                      className="w-20 h-20 border border-dashed border-gray-300 dark:border-gray-700 rounded-md flex flex-col items-center justify-center text-gray-400 hover:text-blue-500 hover:border-blue-500 cursor-pointer transition-colors"
                     >
-                      <Camera size={16} className="text-white" />
+                      <Plus size={20} />
+                      <span className="text-[10px] mt-1">Add Foto</span>
                     </div>
                   )}
                 </div>
-              ) : (
-                // Restored Button Style (Simple Dashed)
-                <div
-                  onClick={() => canEdit && triggerFileInput(step.id)}
-                  className={`flex items-center gap-2 text-xs border border-dashed border-gray-300 dark:border-gray-700 rounded px-3 py-2 w-full justify-center transition-colors
-                        ${canEdit ? 'text-gray-400 hover:text-blue-500 cursor-pointer hover:border-blue-300' : 'text-gray-300 cursor-not-allowed'}`}
-                >
-                  <Camera size={14} /> Adicionar foto
-                </div>
-              )}
-              <input
-                type="file"
-                ref={el => fileInputRefs.current[step.id] = el}
-                className="hidden"
-                accept="image/*"
-                onChange={(e) => handleFileChange(e, step.id)}
-              />
+
+                <input
+                  id={`file-upload-${step.id}`}
+                  type="file"
+                  className="hidden"
+                  accept="image/*"
+                  onChange={(e) => handleFileChange(e, step.id)}
+                  disabled={!canEdit || uniquePhotos.length >= 5}
+                />
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Feedback Section */}
@@ -331,6 +461,13 @@ export const TaskDetail: React.FC<NavigationProps> = ({ navigate, params }) => {
         primaryAction={modalConfig.primaryAction}
         secondaryAction={modalConfig.secondaryAction}
         type={modalConfig.type}
+      />
+
+      {/* Image Lightbox */}
+      <Lightbox
+        isOpen={lightboxOpen}
+        imageUrl={selectedImage}
+        onClose={() => setLightboxOpen(false)}
       />
 
     </div>

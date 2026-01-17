@@ -1,4 +1,5 @@
 export enum UserRole {
+  MASTER = 'MASTER',
   ADMIN = 'ADMIN',
   ELECTRICIAN = 'ELECTRICIAN'
 }
@@ -7,6 +8,8 @@ export interface User {
   id: string;
   name: string;
   role: UserRole;
+  email?: string;
+  verified?: boolean;
   password?: string; // Only for simulation, mostly hardcoded
 }
 
@@ -14,7 +17,8 @@ export interface ChecklistStep {
   id: string;
   label: string;
   completed: boolean;
-  photoUrl?: string; // Base64 data
+  photoUrl?: string; // Legacy/Primary photo
+  photoUrls?: string[]; // Array of photos for multiple uploads
 }
 
 export interface Obra {
@@ -22,6 +26,7 @@ export interface Obra {
   name: string;
   startDate: string;
   endDate: string;
+  creatorId?: string; // ID of the Admin/Master who created it
 }
 
 export enum TaskStatus {
@@ -41,15 +46,16 @@ export interface Task {
   assigneeId: string | null;
   checklist: ChecklistStep[];
   steps: ChecklistStep[]; // Alias for checklist to support both namings if needed or migration
-  photos: string[]; // URLs of photos
+  photos: string[]; // URLs of photos (Legacy task-level photos?) - keeping for compatibility
   feedback?: string;
   obraId?: string; // Tasks now belong to an Obra
   startDate?: string;
   endDate?: string;
   rejectionReason?: string;
+  creatorId?: string; // ID of the Admin/Master who created it
 } // Keep creation date for reference
 
-export type ScreenName = 'Login' | 'AdminDashboard' | 'ElectricianDashboard' | 'TaskDetail' | 'CreateObra' | 'Register' | 'Verification';
+export type ScreenName = 'Login' | 'AdminDashboard' | 'ElectricianDashboard' | 'TaskDetail' | 'CreateObra' | 'Register' | 'Verification' | 'ObraDetail';
 
 export interface NavigationProps {
   navigate: (screen: ScreenName, params?: any) => void;

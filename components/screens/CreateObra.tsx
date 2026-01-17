@@ -11,7 +11,14 @@ export const CreateObra: React.FC<NavigationProps> = ({ navigate }) => {
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!name || !startDate || !endDate) return;
+
+        // Validation: Dates are mandatory
+        if (!startDate || !endDate) {
+            alert("Erro: É obrigatório informar as datas de início e conclusão.");
+            return;
+        }
+
+        if (!name) return; // Should be handled by required attribute but good to have
 
         addObra(name, startDate, endDate);
         navigate('AdminDashboard');

@@ -2,15 +2,26 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { NavigationProps, UserRole, TaskStatus } from '../../types';
 import { Button } from '../ui/Button';
-import { Users, ClipboardList, Plus, TrendingUp, ChevronRight, ListChecks, Briefcase, Calendar } from 'lucide-react';
+import { Modal } from '../ui/Modal';
+import { Users, ClipboardList, Plus, TrendingUp, TrendingDown, ChevronRight, ListChecks, Briefcase, Calendar } from 'lucide-react';
 
 export const AdminDashboard: React.FC<NavigationProps> = ({ navigate }) => {
-  const { users, tasks, obras, addUser, promoteUser, addTask } = useApp();
+  const { users, tasks, obras, addUser, promoteUser, demoteUser, addTask, currentUser } = useApp();
   const [activeTab, setActiveTab] = useState<'dashboard' | 'obras' | 'tasks' | 'users'>('dashboard');
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'ALL'>('ALL');
 
+  // Modal State
+  const [modalConfig, setModalConfig] = useState<{
+    isOpen: boolean;
+    title: string;
+    description: string;
+    primaryAction?: { label: string; onClick: () => void };
+  }>({ isOpen: false, title: '', description: '' });
+
   // New User State
   const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
 
   // New Task State
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -25,9 +36,11 @@ export const AdminDashboard: React.FC<NavigationProps> = ({ navigate }) => {
 
   const handleAddUser = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUserName) return;
-    addUser(newUserName, UserRole.ELECTRICIAN);
+    if (!newUserName || !newUserEmail || !newUserPassword) return;
+    addUser(newUserName, newUserEmail, UserRole.ELECTRICIAN, newUserPassword);
     setNewUserName('');
+    setNewUserEmail('');
+    setNewUserPassword('');
   };
 
   const handleStepChange = (index: number, value: string) => {
@@ -45,6 +58,12 @@ export const AdminDashboard: React.FC<NavigationProps> = ({ navigate }) => {
   const handleAddTask = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTaskTitle) return;
+
+    // Validation: Dates are mandatory
+    if (!newTaskStartDate || !newTaskEndDate) {
+      alert("Erro: É obrigatório informar as datas de início e conclusão.");
+      return;
+    }
 
     // Filter out empty steps before creating the task
     const validSteps = newSteps.filter(step => step.trim() !== '');
@@ -154,8 +173,7 @@ export const AdminDashboard: React.FC<NavigationProps> = ({ navigate }) => {
           <div className="flex items-center gap-2">
             <Users size={16} /> Equipe
           </div>
-        </button>
-      </div>
+        </button>      </div>
 
       {/* Content */}
       {activeTab === 'dashboard' && (
@@ -175,7 +193,11 @@ export const AdminDashboard: React.FC<NavigationProps> = ({ navigate }) => {
           </Button>
           <div className="space-y-3">
             {obras.map(obra => (
-              <div key={obra.id} className="bg-white dark:bg-notion-cardDark p-4 rounded-md border border-notion-border dark:border-notion-borderDark shadow-sm">
+              <div
+                key={obra.id}
+                onClick={() => navigate('ObraDetail', { obraId: obra.id })}
+                className="bg-white dark:bg-notion-cardDark p-4 rounded-md border border-notion-border dark:border-notion-borderDark shadow-sm cursor-pointer hover:bg-gray-50 dark:hover:bg-[#3f3f3f] transition-colors"
+              >
                 <h4 className="font-medium text-notion-text dark:text-notion-textDark mb-1">{obra.name}</h4>
                 <div className="flex items-center gap-4 text-xs text-gray-500">
                   <span className="flex items-center gap-1"><Calendar size={12} /> Início: {new Date(obra.startDate).toLocaleDateString()}</span>
@@ -319,19 +341,53 @@ export const AdminDashboard: React.FC<NavigationProps> = ({ navigate }) => {
 
       {activeTab === 'users' && (
         <div className="space-y-6">
-          {/* Add User */}
-          <div className="flex gap-2">
-            <input
-              type="text"
-              placeholder="Nome do novo eletricista"
-              value={newUserName}
-              onChange={e => setNewUserName(e.target.value)}
-              className="flex-1 px-3 py-2 text-sm bg-white dark:bg-notion-cardDark border border-notion-border dark:border-notion-borderDark rounded-sm focus:outline-none focus:ring-1 focus:ring-notion-blue dark:text-notion-textDark"
-            />
-            <Button onClick={handleAddUser} disabled={!newUserName}>
-              <Plus size={16} />
-            </Button>
-          </div>
+          {/* Add User - Only MASTER can add? Spec didn't say, but assumably yes or both. Keeping for both for now or restricted? 
+             Request said: "Admin (Comum): ... EXCETO visualizar a lista de usuários para promover outros funcionários ou alterar cargos."
+             WAIT. The prompt said: "Admin (Comum): ... EXCETO visualizar a lista de usuários para promover outros funcionários ou alterar cargos."
+             
+             Actually, reading the new prompt: "a aba equipe deve aparecer tambem pro adm comum, ele so nao deve conseguir promover ninguem"
+             So Admin CAN see the list, but CANNOT promote.
+             
+             What about Adding users? "Gestão de usuários" usually implies creating too. 
+             If Admin Common can "gerir obras, criar tarefas...", usually they can create users too in this context? 
+             The prompt specifically restricts "Promover a Administrador".
+             I will hide the Add User input for non-MASTER to be safe, or just the promote button?
+             "garantindo que apenas o Master possa gerir cargos". Adding a user defaults to Electrician. 
+             I'll let Admins add Electricians, but only Master promote.
+          */}
+          {/* Add User Form - Styled like "Nova Obra" button triggers or simply a blue button action */}
+          {/* Add User Form - Styled like "Nova Obra" button triggers or simply a blue button action */}
+          {currentUser?.role === UserRole.MASTER && (
+            <div className="bg-white dark:bg-notion-cardDark p-4 rounded-md border border-notion-border dark:border-notion-borderDark shadow-sm space-y-3">
+              <h4 className="text-sm font-medium text-notion-text dark:text-notion-textDark">Adicionar Novo Técnico</h4>
+              <div className="flex flex-col gap-3">
+                <input
+                  type="text"
+                  placeholder="Nome"
+                  value={newUserName}
+                  onChange={e => setNewUserName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-[#1f1f1f] border border-gray-200 dark:border-notion-borderDark rounded-sm focus:outline-none focus:ring-1 focus:ring-notion-blue dark:text-notion-textDark"
+                />
+                <input
+                  type="email"
+                  placeholder="E-mail"
+                  value={newUserEmail}
+                  onChange={e => setNewUserEmail(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-[#1f1f1f] border border-gray-200 dark:border-notion-borderDark rounded-sm focus:outline-none focus:ring-1 focus:ring-notion-blue dark:text-notion-textDark"
+                />
+                <input
+                  type="password"
+                  placeholder="Senha (mínimo 6 caracteres)"
+                  value={newUserPassword}
+                  onChange={e => setNewUserPassword(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-[#1f1f1f] border border-gray-200 dark:border-notion-borderDark rounded-sm focus:outline-none focus:ring-1 focus:ring-notion-blue dark:text-notion-textDark"
+                />
+                <Button onClick={handleAddUser} disabled={!newUserName || !newUserEmail || !newUserPassword} variant="primary" className="w-full">
+                  <Plus size={16} className="mr-2" /> Adicionar Técnico
+                </Button>
+              </div>
+            </div>
+          )}
 
           {/* User List */}
           <div className="space-y-2">
@@ -350,14 +406,51 @@ export const AdminDashboard: React.FC<NavigationProps> = ({ navigate }) => {
                   </div>
                 </div>
 
-                {user.role === UserRole.ELECTRICIAN && (
+                {user.role === UserRole.ELECTRICIAN && currentUser?.role === UserRole.MASTER && (
                   <Button
                     variant="ghost"
-                    onClick={() => promoteUser(user.id)}
+                    onClick={() => {
+                      setModalConfig({
+                        isOpen: true,
+                        title: 'Promover a Administrador',
+                        description: `Você tem certeza que deseja promover ${user.name} a Administrador? Ele terá acesso total à gestão de obras e serviços.`,
+                        primaryAction: {
+                          label: 'Sim, Promover',
+                          onClick: () => {
+                            promoteUser(user.id);
+                            setModalConfig({ ...modalConfig, isOpen: false });
+                          }
+                        }
+                      });
+                    }}
                     className="text-xs h-8 px-2"
                     title="Promover a Admin"
                   >
                     <TrendingUp size={14} className="mr-1" /> Promover
+                  </Button>
+                )}
+
+                {user.role === UserRole.ADMIN && currentUser?.role === UserRole.MASTER && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setModalConfig({
+                        isOpen: true,
+                        title: 'Remover Permissões',
+                        description: `Deseja remover as permissões administrativas de ${user.name}? Ele voltará a ser um Técnico comum.`,
+                        primaryAction: {
+                          label: 'Sim, Remover',
+                          onClick: () => {
+                            demoteUser(user.id);
+                            setModalConfig({ ...modalConfig, isOpen: false });
+                          }
+                        }
+                      });
+                    }}
+                    className="text-xs h-8 px-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
+                    title="Rebaixar para Técnico"
+                  >
+                    <TrendingDown size={14} className="mr-1" /> Rebaixar
                   </Button>
                 )}
               </div>
@@ -365,6 +458,15 @@ export const AdminDashboard: React.FC<NavigationProps> = ({ navigate }) => {
           </div>
         </div>
       )}
+
+      <Modal
+        isOpen={modalConfig.isOpen}
+        onClose={() => setModalConfig({ ...modalConfig, isOpen: false })}
+        title={modalConfig.title}
+        description={modalConfig.description}
+        primaryAction={modalConfig.primaryAction}
+        secondaryAction={{ label: 'Cancelar', onClick: () => setModalConfig({ ...modalConfig, isOpen: false }) }}
+      />
     </div>
   );
 };

@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
 import { NavigationProps } from '../../types';
 import { Button } from '../ui/Button';
-import { Mail, ArrowLeft, Loader2 } from 'lucide-react';
+import { Mail, ArrowLeft, Loader2, Lock } from 'lucide-react';
+import { auth } from '../../lib/firebase';
+import { createUserWithEmailAndPassword, sendEmailVerification, updateProfile } from 'firebase/auth';
 
 export const Register: React.FC<NavigationProps> = ({ navigate }) => {
     const [email, setEmail] = useState('');
+    const [password, setPassword] = useState('');
+    const [name, setName] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
 
@@ -14,25 +18,24 @@ export const Register: React.FC<NavigationProps> = ({ navigate }) => {
         setError('');
 
         try {
-            // Ajuste a URL conforme seu ambiente (localhost ou produção)
-            const response = await fetch('http://localhost:8000/backend/send_code.php', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ email }),
-            });
+            const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+            // Update display name
+            await updateProfile(userCredential.user, { displayName: name });
 
-            const data = await response.json();
+            // Send verification email
+            await sendEmailVerification(userCredential.user);
 
-            if (!response.ok) {
-                throw new Error(data.error || 'Erro ao enviar código');
-            }
-
-            // Sucesso: navegar para tela de verificação passando o e-mail
+            // Navigate to Verification screen (link sent info)
             navigate('Verification', { email });
         } catch (err: any) {
-            setError(err.message || 'Falha na conexão');
+            console.log(err.code);
+            if (err.code === 'auth/email-already-in-use') {
+                setError('Este e-mail já está em uso.');
+            } else if (err.code === 'auth/weak-password') {
+                setError('A senha deve ter pelo menos 6 caracteres.');
+            } else {
+                setError(err.message || 'Falha ao criar conta.');
+            }
         } finally {
             setLoading(false);
         }
@@ -56,12 +59,24 @@ export const Register: React.FC<NavigationProps> = ({ navigate }) => {
                         Criar Conta
                     </h1>
                     <p className="text-sm text-gray-500 dark:text-gray-400 max-w-[250px] mx-auto">
-                        Digite seu e-mail corporativo para receber o código de acesso.
+                        Preencha os dados abaixo para se cadastrar.
                     </p>
                 </div>
 
                 <div className="w-full max-w-sm bg-white dark:bg-notion-cardDark border border-notion-border dark:border-notion-borderDark rounded-md shadow-sm p-4">
                     <form onSubmit={handleRegister} className="space-y-4">
+                        <div className="space-y-1">
+                            <label className="text-xs font-medium text-gray-500 uppercase">Nome</label>
+                            <input
+                                type="text"
+                                required
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                className="w-full px-3 py-2 bg-notion-card dark:bg-[#1f1f1f] border border-notion-border dark:border-notion-borderDark rounded-sm text-notion-text dark:text-notion-textDark focus:ring-1 focus:ring-notion-blue outline-none transition-shadow"
+                                placeholder="Seu Nome"
+                            />
+                        </div>
+
                         <div className="space-y-1">
                             <label className="text-xs font-medium text-gray-500 uppercase">E-mail</label>
                             <input
@@ -74,6 +89,18 @@ export const Register: React.FC<NavigationProps> = ({ navigate }) => {
                             />
                         </div>
 
+                        <div className="space-y-1">
+                            <label className="text-xs font-medium text-gray-500 uppercase">Senha</label>
+                            <input
+                                type="password"
+                                required
+                                value={password}
+                                onChange={(e) => setPassword(e.target.value)}
+                                className="w-full px-3 py-2 bg-notion-card dark:bg-[#1f1f1f] border border-notion-border dark:border-notion-borderDark rounded-sm text-notion-text dark:text-notion-textDark focus:ring-1 focus:ring-notion-blue outline-none transition-shadow"
+                                placeholder="******"
+                            />
+                        </div>
+
                         {error && (
                             <div className="p-2 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 text-xs rounded border border-red-100 dark:border-red-900/30">
                                 {error}
@@ -83,10 +110,10 @@ export const Register: React.FC<NavigationProps> = ({ navigate }) => {
                         <Button type="submit" fullWidth disabled={loading}>
                             {loading ? (
                                 <span className="flex items-center gap-2">
-                                    <Loader2 size={16} className="animate-spin" /> Enviando...
+                                    <Loader2 size={16} className="animate-spin" /> Processando...
                                 </span>
                             ) : (
-                                'Enviar Código'
+                                'Criar Conta'
                             )}
                         </Button>
                     </form>
